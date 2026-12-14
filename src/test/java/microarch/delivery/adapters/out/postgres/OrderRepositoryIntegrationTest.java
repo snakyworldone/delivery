@@ -81,6 +81,23 @@ class OrderRepositoryIntegrationTest extends PostgresIntegrationTestBase {
         .containsExactlyInAnyOrder(first.getId(), second.getId());
   }
 
+  @Test
+  void canFindCreatedAndAssignedOrdersButNotCompleted() {
+    assertThat(repository.findAllNotCompleted()).isEmpty();
+    var created = createOrder();
+    var assigned = createOrder();
+    var completed = createOrder();
+    assigned.changeStatus(OrderStatus.ASSIGNED).getOrElseThrow();
+    completed.changeStatus(OrderStatus.ASSIGNED).getOrElseThrow();
+    completed.changeStatus(OrderStatus.COMPLETED).getOrElseThrow();
+    repository.save(created);
+    repository.save(assigned);
+    repository.save(completed);
+
+    assertThat(repository.findAllNotCompleted()).extracting(Order::getId)
+        .containsExactlyInAnyOrder(created.getId(), assigned.getId());
+  }
+
   private static Order createOrder() {
     return Order.create(UUID.randomUUID(), Location.create(3, 4).getValue(), Volume.create(5).getValue())
         .getValue();

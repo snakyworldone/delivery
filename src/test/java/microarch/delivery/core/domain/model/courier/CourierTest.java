@@ -237,6 +237,34 @@ class CourierTest {
     assertThat(emptyResult.getError().getCode()).isEqualTo("value.is.required");
   }
 
+  @Test
+  void shouldCompleteOnlyAssignmentMatchingOrderId() {
+    var courier = createCourier(5, 5);
+    var order = createOrder(8, 5, 5);
+    courier.takeOrder(order).getOrElseThrow();
+    courier.takeOrder(createOrder(12, 5, 5)).getOrElseThrow();
+
+    var result = courier.completeOrder(order.getId());
+
+    assertThat(result.isSuccess()).isTrue();
+    assertThat(assignmentsOf(courier).getFirst().getStatus()).isEqualTo(Status.COMPLETED);
+    assertThat(assignmentsOf(courier).getLast().getStatus()).isEqualTo(Status.ASSIGNED);
+    assertThat(courier.canTakeOrder(createOrder(8, 5, 5))).isTrue();
+    assertThat(courier.completeOrder(order.getId()).getError().getCode())
+        .isEqualTo("assignment.completed");
+  }
+
+  @Test
+  void shouldRejectMissingEmptyOrUnknownOrderIdWhenCompleting() {
+    var courier = createCourier(5, 5);
+
+    assertThat(courier.completeOrder(null).getError().getCode()).isEqualTo("value.is.required");
+    assertThat(courier.completeOrder(new UUID(0, 0)).getError().getCode())
+        .isEqualTo("value.is.required");
+    assertThat(courier.completeOrder(UUID.randomUUID()).getError().getCode())
+        .isEqualTo("record.not.found");
+  }
+
   @ParameterizedTest
   @MethodSource("nearbyCoordinates")
   void shouldMoveAtMostOneStep(int destinationX, int destinationY) {
