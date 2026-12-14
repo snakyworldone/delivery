@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.when;
 
 import java.util.UUID;
 import microarch.delivery.core.application.commands.AssignOrderCommand;
@@ -27,12 +28,14 @@ import microarch.delivery.core.domain.model.kernel.Volume;
 import microarch.delivery.core.domain.model.order.Order;
 import microarch.delivery.core.domain.model.order.OrderStatus;
 import microarch.delivery.core.ports.CourierRepository;
+import microarch.delivery.core.ports.GeoClient;
 import microarch.delivery.core.ports.OrderRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=create-drop")
@@ -54,6 +57,8 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   private GetNotCompletedOrdersQueryHandler getNotCompletedOrdersHandler;
   @Autowired
   private CourierRepository courierRepository;
+  @MockitoBean
+  private GeoClient geoClient;
   @MockitoSpyBean
   private OrderRepository orderRepository;
 
@@ -62,6 +67,8 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
     var orderId = UUID.randomUUID();
     var createOrder = CreateOrderCommand.create(orderId, "Россия", "Москва", "Тверская", "1", "2", 5)
         .getValue();
+    var location = Location.create(2, 7).getValue();
+    when(geoClient.getLocation("Тверская")).thenReturn(location);
 
     var orderResult = createOrderHandler.handle(createOrder);
     var courierResult = createCourierHandler.handle(CreateCourierCommand.create("Иван").getValue());
@@ -72,8 +79,7 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
     var savedOrder = orderRepository.findById(orderId).orElseThrow();
     assertThat(savedOrder.getStatus()).isEqualTo(OrderStatus.CREATED);
     assertThat(savedOrder.getVolume().getValue()).isEqualTo(5);
-    assertThat(savedOrder.getLocation().getX()).isBetween(1, 10);
-    assertThat(savedOrder.getLocation().getY()).isBetween(1, 10);
+    assertThat(savedOrder.getLocation()).isEqualTo(location);
     var couriers = getAllCouriersHandler.handle(GetAllCouriersQuery.create().getValue()).getValue();
     assertThat(couriers).hasSize(1);
     assertThat(couriers.getFirst().id()).isEqualTo(courierResult.getValue());

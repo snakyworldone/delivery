@@ -9,10 +9,12 @@ import microarch.delivery.core.application.commands.CreateOrderCommand;
 import microarch.delivery.core.application.commands.CreateOrderCommandHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -48,10 +50,12 @@ class CreateOrderControllerTest {
                 .thenReturn(Result.failure(Error.of("order.conflict", "Не удалось создать заказ")));
 
         // Act
-        var response = controller.createOrder(request);
+        var exception = catchThrowableOfType(() -> controller.createOrder(request), ResponseStatusException.class);
 
         // Assert
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception).isNotNull();
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("Не удалось создать заказ");
         verify(handler).handle(any(CreateOrderCommand.class));
     }
 }

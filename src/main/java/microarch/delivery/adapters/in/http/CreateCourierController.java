@@ -8,6 +8,7 @@ import microarch.delivery.core.application.commands.CreateCourierCommandHandler;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 public class CreateCourierController implements CreateCourierApi {
@@ -20,16 +21,18 @@ public class CreateCourierController implements CreateCourierApi {
 
     @Override
     public ResponseEntity<CreateCourierResponse> createCourier(NewCourier newCourier) {
+        // Формируем команду
         var createCourierCommandResult = CreateCourierCommand.create(newCourier.getName());
 
         if (createCourierCommandResult.isFailure())
-            return ResponseEntity.badRequest().build();
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, createCourierCommandResult.getError().getMessage());
 
         var command = createCourierCommandResult.getValue();
 
+        // Обрабатываем команду
         var handleCommandResult = this.createCourierCommandHandler.handle(command);
         if (handleCommandResult.isFailure())
-            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+            throw new ResponseStatusException(HttpStatus.CONFLICT, handleCommandResult.getError().getMessage());
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new CreateCourierResponse(handleCommandResult.getValue()));

@@ -8,6 +8,7 @@ import microarch.delivery.core.application.commands.CreateOrderCommandHandler;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 public class CreateOrderController implements CreateOrderApi {
@@ -30,12 +31,12 @@ public class CreateOrderController implements CreateOrderApi {
                 newOrder.getVolume()
         );
         if (commandResult.isFailure()) {
-            return ResponseEntity.badRequest().build();
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, commandResult.getError().getMessage());
         }
 
         var result = createOrderCommandHandler.handle(commandResult.getValue());
         if (result.isFailure()) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+            throw new ResponseStatusException(HttpStatus.CONFLICT, result.getError().getMessage());
         }
 
         return ResponseEntity.status(HttpStatus.CREATED)

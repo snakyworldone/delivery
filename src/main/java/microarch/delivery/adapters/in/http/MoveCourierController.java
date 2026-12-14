@@ -7,6 +7,7 @@ import microarch.delivery.core.application.commands.MoveCourierCommandHandler;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
@@ -24,17 +25,17 @@ public class MoveCourierController implements MoveCourierApi {
                 location.getX(), location.getY()
         );
         if (locationResult.isFailure()) {
-            return ResponseEntity.badRequest().build();
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, locationResult.getError().getMessage());
         }
 
         var commandResult = MoveCourierCommand.create(courierId, locationResult.getValue());
         if (commandResult.isFailure()) {
-            return ResponseEntity.badRequest().build();
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, commandResult.getError().getMessage());
         }
 
         var result = moveCourierCommandHandler.handle(commandResult.getValue());
         if (result.isFailure()) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+            throw new ResponseStatusException(HttpStatus.CONFLICT, result.getError().getMessage());
         }
 
         return ResponseEntity.ok().build();
