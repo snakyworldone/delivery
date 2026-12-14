@@ -98,6 +98,20 @@ public final class Courier extends Aggregate<UUID> {
     return UnitResult.success();
   }
 
+  public UnitResult<Error> completeOrder(UUID orderId) {
+    var error = Guard.againstNullOrEmpty(orderId, "orderId");
+    if (error != null) {
+      return UnitResult.failure(error);
+    }
+    var assignment = assignments.stream()
+        .filter(current -> current.getOrderId().equals(orderId))
+        .findFirst();
+    if (assignment.isEmpty()) {
+      return UnitResult.failure(GeneralErrors.notFound("assignment for order", orderId));
+    }
+    return assignment.get().complete(location);
+  }
+
   public UnitResult<Error> completeAssignment(UUID assignmentId) {
     var error = Guard.againstNullOrEmpty(assignmentId, "assignmentId");
     if (error != null) {
