@@ -17,6 +17,7 @@ public abstract class PostgresIntegrationTestBase {
   @DynamicPropertySource
   static void configureDatasource(DynamicPropertyRegistry registry) {
     registry.add("spring.quartz.auto-startup", () -> false);
+    registry.add("spring.kafka.listener.auto-startup", () -> false);
     registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
