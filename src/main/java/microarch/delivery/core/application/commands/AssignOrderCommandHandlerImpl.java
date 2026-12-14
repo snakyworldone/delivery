@@ -1,5 +1,7 @@
 package microarch.delivery.core.application.commands;
 
+import java.util.List;
+import libs.ddd.DomainEventPublisher;
 import libs.errs.Error;
 import libs.errs.UnitResult;
 import microarch.delivery.core.domain.services.DispatchService;
@@ -13,12 +15,15 @@ public class AssignOrderCommandHandlerImpl implements AssignOrderCommandHandler 
   private final OrderRepository orderRepository;
   private final CourierRepository courierRepository;
   private final DispatchService dispatchService;
+  private final DomainEventPublisher domainEventPublisher;
 
   public AssignOrderCommandHandlerImpl(OrderRepository orderRepository,
-      CourierRepository courierRepository, DispatchService dispatchService) {
+      CourierRepository courierRepository, DispatchService dispatchService,
+      DomainEventPublisher domainEventPublisher) {
     this.orderRepository = orderRepository;
     this.courierRepository = courierRepository;
     this.dispatchService = dispatchService;
+    this.domainEventPublisher = domainEventPublisher;
   }
 
   @Override
@@ -35,6 +40,7 @@ public class AssignOrderCommandHandlerImpl implements AssignOrderCommandHandler 
     }
     courierRepository.save(dispatchResult.getValue());
     orderRepository.save(order);
+    domainEventPublisher.publish(List.of(order));
     return UnitResult.success();
   }
 }

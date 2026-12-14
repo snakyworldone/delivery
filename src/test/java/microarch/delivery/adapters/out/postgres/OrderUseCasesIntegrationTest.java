@@ -4,9 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import microarch.delivery.core.application.commands.AssignOrderCommand;
 import microarch.delivery.core.application.commands.AssignOrderCommandHandler;
 import microarch.delivery.core.application.commands.CompleteOrderCommand;
@@ -30,15 +35,23 @@ import microarch.delivery.core.domain.model.order.OrderStatus;
 import microarch.delivery.core.ports.CourierRepository;
 import microarch.delivery.core.ports.GeoClient;
 import microarch.delivery.core.ports.OrderRepository;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
+import queues.order.events.OrderEventsProto.OrderAssignedIntegrationEvent;
+import queues.order.events.OrderEventsProto.OrderCompletedIntegrationEvent;
 
-@SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=create-drop")
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=create-drop",
+    "app.kafka.order-events-topic=test.order.events"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   @Autowired
@@ -57,6 +70,10 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   private GetNotCompletedOrdersQueryHandler getNotCompletedOrdersHandler;
   @Autowired
   private CourierRepository courierRepository;
+  @Autowired
+  private TransactionTemplate transactionTemplate;
+  @MockitoBean
+  private KafkaTemplate<String, byte[]> kafkaTemplate;
   @MockitoBean
   private GeoClient geoClient;
   @MockitoSpyBean
@@ -94,13 +111,20 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   }
 
   @Test
-  void shouldAssignMoveAndCompletePersistedOrder() {
+  void shouldAssignMoveAndCompletePersistedOrder() throws Exception {
     var order = createOrder(2, 2);
     orderRepository.save(order);
     var courierId = createCourierHandler.handle(CreateCourierCommand.create("Иван").getValue())
         .getValue();
 
-    var assignResult = assignOrderHandler.handle(AssignOrderCommand.create().getValue());
+    when(kafkaTemplate.send(ArgumentMatchers.<ProducerRecord<String, byte[]>>any()))
+        .thenReturn(CompletableFuture.completedFuture(null));
+
+    var assignResult = transactionTemplate.execute(status -> {
+      var result = assignOrderHandler.handle(AssignOrderCommand.create().getValue());
+      verify(kafkaTemplate, never()).send(ArgumentMatchers.<ProducerRecord<String, byte[]>>any());
+      return result;
+    });
 
     assertThat(assignResult.isSuccess()).isTrue();
     assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
@@ -126,6 +150,34 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
         .isEqualTo("assignment.completed");
     assertThat(getNotCompletedOrdersHandler.handle(GetNotCompletedOrdersQuery.create().getValue())
         .getValue()).isEmpty();
+
+    ArgumentCaptor<ProducerRecord<String, byte[]>> records = ArgumentCaptor.captor();
+    verify(kafkaTemplate, times(2)).send(records.capture());
+    var assigned = records.getAllValues().getFirst();
+    var completed = records.getAllValues().getLast();
+    assertOrderEvent(assigned, order.getId(), "order.events.OrderAssignedIntegrationEvent");
+    assertOrderEvent(completed, order.getId(), "order.events.OrderCompletedIntegrationEvent");
+    assertThat(OrderAssignedIntegrationEvent.parseFrom(assigned.value()).getOrderId())
+        .isEqualTo(order.getId().toString());
+    assertThat(OrderCompletedIntegrationEvent.parseFrom(completed.value()).getOrderId())
+        .isEqualTo(order.getId().toString());
+  }
+
+  @Test
+  void shouldNotPublishWhenAssignmentTransactionRollsBack() {
+    var order = createOrder(1, 1);
+    orderRepository.save(order);
+    courierRepository.save(createCourier());
+
+    transactionTemplate.executeWithoutResult(status -> {
+      var result = assignOrderHandler.handle(AssignOrderCommand.create().getValue());
+      assertThat(result.isSuccess()).isTrue();
+      status.setRollbackOnly();
+    });
+
+    assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
+        .isEqualTo(OrderStatus.CREATED);
+    verify(kafkaTemplate, never()).send(ArgumentMatchers.<ProducerRecord<String, byte[]>>any());
   }
 
   @Test
@@ -185,6 +237,14 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
         .isEqualTo(OrderStatus.ASSIGNED);
     assertThat(courierRepository.findById(courier.getId()).orElseThrow()
         .canTakeOrder(createOrder(1, 1))).isFalse();
+  }
+
+  private static void assertOrderEvent(ProducerRecord<String, byte[]> record, UUID orderId,
+      String eventType) {
+    assertThat(record.topic()).isEqualTo("test.order.events");
+    assertThat(record.key()).isEqualTo(orderId.toString());
+    assertThat(record.headers().lastHeader("eventType").value())
+        .isEqualTo(eventType.getBytes(StandardCharsets.UTF_8));
   }
 
   private static Courier createCourier() {
