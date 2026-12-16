@@ -34,6 +34,23 @@ class OrderRepositoryIntegrationTest extends PostgresIntegrationTestBase {
   }
 
   @Test
+  void shouldKeepExistingOrderWhenInsertConflictsOnId() {
+    var original = createOrder();
+    original.changeStatus(OrderStatus.ASSIGNED).getOrElseThrow();
+    original.changeStatus(OrderStatus.COMPLETED).getOrElseThrow();
+    repository.save(original);
+    var duplicate = Order.create(original.getId(), Location.create(1, 1).getValue(),
+        Volume.create(2).getValue()).getValue();
+
+    repository.insertIfAbsent(duplicate);
+
+    var persisted = repository.findById(original.getId()).orElseThrow();
+    assertThat(persisted.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+    assertThat(persisted.getLocation()).isEqualTo(original.getLocation());
+    assertThat(persisted.getVolume()).isEqualTo(original.getVolume());
+  }
+
+  @Test
   void canUpdateOrder() {
     var order = createOrder();
     repository.save(order);
