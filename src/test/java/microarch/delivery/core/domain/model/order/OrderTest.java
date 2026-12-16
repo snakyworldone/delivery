@@ -64,6 +64,17 @@ class OrderTest {
 
   @ParameterizedTest
   @EnumSource(OrderStatus.class)
+  void shouldValidateCompletionWithoutChangingStatus(OrderStatus initialStatus) {
+    var order = createOrderWithStatus(initialStatus);
+
+    var result = order.validateStatusTransition(OrderStatus.COMPLETED);
+
+    assertThat(result.isSuccess()).isEqualTo(initialStatus == OrderStatus.ASSIGNED);
+    assertThat(order.getStatus()).isEqualTo(initialStatus);
+  }
+
+  @ParameterizedTest
+  @EnumSource(OrderStatus.class)
   void shouldRejectNullStatusWithoutChangingCurrentStatus(OrderStatus initialStatus) {
     var order = createOrderWithStatus(initialStatus);
 
