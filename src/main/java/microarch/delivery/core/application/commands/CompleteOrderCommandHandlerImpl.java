@@ -32,9 +32,9 @@ public class CompleteOrderCommandHandlerImpl implements CompleteOrderCommandHand
       return UnitResult.failure(GeneralErrors.notFound("order", command.getOrderId()));
     }
     var order = orderOptional.get();
-    if (order.getStatus() != OrderStatus.ASSIGNED) {
-      return UnitResult.failure(Error.of("order.status.invalid.transition",
-          "Cannot change order status from " + order.getStatus() + " to " + OrderStatus.COMPLETED + "."));
+    var transition = order.validateStatusTransition(OrderStatus.COMPLETED);
+    if (transition.isFailure()) {
+      return transition;
     }
     var courier = courierOptional.get();
     var completeResult = courier.completeOrder(command.getOrderId());
