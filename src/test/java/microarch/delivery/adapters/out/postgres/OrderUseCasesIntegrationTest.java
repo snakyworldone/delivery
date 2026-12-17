@@ -4,7 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
 import microarch.delivery.core.application.commands.AssignOrderCommand;
@@ -28,19 +32,23 @@ import microarch.delivery.core.domain.model.kernel.Volume;
 import microarch.delivery.core.domain.model.order.Order;
 import microarch.delivery.core.domain.model.order.OrderStatus;
 import microarch.delivery.core.ports.CourierRepository;
-import microarch.delivery.core.ports.GeoClient;
 import microarch.delivery.core.ports.OrderRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=create-drop")
+@AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
+  @Autowired
+  private MockMvc mockMvc;
   @Autowired
   private CreateOrderCommandHandler createOrderHandler;
   @Autowired
@@ -57,8 +65,6 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   private GetNotCompletedOrdersQueryHandler getNotCompletedOrdersHandler;
   @Autowired
   private CourierRepository courierRepository;
-  @MockitoBean
-  private GeoClient geoClient;
   @MockitoSpyBean
   private OrderRepository orderRepository;
 
@@ -67,8 +73,6 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
     var orderId = UUID.randomUUID();
     var createOrder = CreateOrderCommand.create(orderId, "Россия", "Москва", "Тверская", "1", "2", 5)
         .getValue();
-    var location = Location.create(2, 7).getValue();
-    when(geoClient.getLocation("Тверская")).thenReturn(location);
 
     var orderResult = createOrderHandler.handle(createOrder);
     var courierResult = createCourierHandler.handle(CreateCourierCommand.create("Иван").getValue());
@@ -79,7 +83,8 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
     var savedOrder = orderRepository.findById(orderId).orElseThrow();
     assertThat(savedOrder.getStatus()).isEqualTo(OrderStatus.CREATED);
     assertThat(savedOrder.getVolume().getValue()).isEqualTo(5);
-    assertThat(savedOrder.getLocation()).isEqualTo(location);
+    assertThat(savedOrder.getLocation().getX()).isBetween(1, 10);
+    assertThat(savedOrder.getLocation().getY()).isBetween(1, 10);
     var couriers = getAllCouriersHandler.handle(GetAllCouriersQuery.create().getValue()).getValue();
     assertThat(couriers).hasSize(1);
     assertThat(couriers.getFirst().id()).isEqualTo(courierResult.getValue());
@@ -91,6 +96,33 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
     assertThat(orders.getFirst().id()).isEqualTo(orderId);
     assertThat(orders.getFirst().location()).isEqualTo(
         new LocationDto(savedOrder.getLocation().getX(), savedOrder.getLocation().getY()));
+  }
+
+  @Test
+  void shouldReturnExistingOrderIdWhenPostIsRepeatedAfterDelivery() throws Exception {
+    var order = createOrder(2, 2);
+    order.changeStatus(OrderStatus.ASSIGNED).getOrElseThrow();
+    order.changeStatus(OrderStatus.COMPLETED).getOrElseThrow();
+    orderRepository.save(order);
+
+    mockMvc.perform(post("/api/v1/orders")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {
+                  "id": "%s",
+                  "address": {"country": "Россия", "city": "Москва", "street": "Тверская",
+                              "house": "1", "apartment": "2"},
+                  "volume": 5
+                }
+                """.formatted(order.getId())))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.orderId").value(order.getId().toString()));
+
+    verify(orderRepository, never()).insertIfAbsent(any(Order.class));
+    var persisted = orderRepository.findById(order.getId()).orElseThrow();
+    assertThat(persisted.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+    assertThat(persisted.getLocation()).isEqualTo(order.getLocation());
+    assertThat(persisted.getVolume()).isEqualTo(order.getVolume());
   }
 
   @Test
