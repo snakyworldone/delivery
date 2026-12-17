@@ -2,6 +2,7 @@ package microarch.delivery.core.application.commands;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.assertArg;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -10,11 +11,13 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 import java.util.UUID;
+import libs.ddd.DomainEventPublisher;
 import microarch.delivery.core.domain.model.courier.Courier;
 import microarch.delivery.core.domain.model.kernel.Location;
 import microarch.delivery.core.domain.model.kernel.Volume;
 import microarch.delivery.core.domain.model.order.Order;
 import microarch.delivery.core.domain.model.order.OrderStatus;
+import microarch.delivery.core.domain.model.order.events.OrderCompletedDomainEvent;
 import microarch.delivery.core.ports.CourierRepository;
 import microarch.delivery.core.ports.OrderRepository;
 import org.junit.jupiter.api.Test;
@@ -24,8 +27,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 class CompleteOrderCommandHandlerTest {
   private final OrderRepository orderRepository = mock(OrderRepository.class);
   private final CourierRepository courierRepository = mock(CourierRepository.class);
+  private final DomainEventPublisher domainEventPublisher = mock(DomainEventPublisher.class);
   private final CompleteOrderCommandHandler handler = new CompleteOrderCommandHandlerImpl(
-      courierRepository, orderRepository);
+      courierRepository, orderRepository, domainEventPublisher);
 
   @Test
   void shouldCompleteOrderAndAssignmentAndSaveBoth() {
@@ -33,6 +37,7 @@ class CompleteOrderCommandHandlerTest {
     var courier = createCourier(5, 4);
     courier.takeOrder(order).getOrElseThrow();
     order.changeStatus(OrderStatus.ASSIGNED).getOrElseThrow();
+    order.clearDomainEvents();
     givenStored(courier, order);
 
     var result = handler.handle(CompleteOrderCommand.create(courier.getId(), order.getId()).getValue());
@@ -42,6 +47,11 @@ class CompleteOrderCommandHandlerTest {
     assertThat(courier.canTakeOrder(createOrder())).isTrue();
     verify(courierRepository).save(courier);
     verify(orderRepository).save(order);
+    verify(domainEventPublisher).publish(assertArg(aggregates ->
+        assertThat(aggregates).singleElement().isSameAs(order)));
+    assertThat(order.getDomainEvents()).singleElement()
+        .isInstanceOfSatisfying(OrderCompletedDomainEvent.class,
+            event -> assertThat(event.getOrderId()).isEqualTo(order.getId()));
     assertThat(courier.completeOrder(order.getId()).getError().getCode())
         .isEqualTo("assignment.completed");
   }
@@ -55,7 +65,7 @@ class CompleteOrderCommandHandlerTest {
 
     assertThat(result.isFailure()).isTrue();
     assertThat(result.getError().getCode()).isEqualTo("record.not.found");
-    verifyNoInteractions(orderRepository);
+    verifyNoInteractions(orderRepository, domainEventPublisher);
     verify(courierRepository, never()).save(any());
   }
 
@@ -97,6 +107,7 @@ class CompleteOrderCommandHandlerTest {
     var courier = createCourier(1, 1);
     courier.takeOrder(order).getOrElseThrow();
     order.changeStatus(OrderStatus.ASSIGNED).getOrElseThrow();
+    order.clearDomainEvents();
     givenStored(courier, order);
 
     var result = handler.handle(CompleteOrderCommand.create(courier.getId(), order.getId()).getValue());
@@ -105,6 +116,7 @@ class CompleteOrderCommandHandlerTest {
     assertThat(result.getError().getCode()).isEqualTo("assignment.courier.faraway");
     assertThat(order.getStatus()).isEqualTo(OrderStatus.ASSIGNED);
     assertThat(courier.canTakeOrder(createOrder())).isFalse();
+    assertThat(order.getDomainEvents()).isEmpty();
     verifyNothingSaved();
   }
 
@@ -154,6 +166,7 @@ class CompleteOrderCommandHandlerTest {
   private void verifyNothingSaved() {
     verify(courierRepository, never()).save(any());
     verify(orderRepository, never()).save(any());
+    verifyNoInteractions(domainEventPublisher);
   }
 
   private static Courier createCourier(int coordinateX, int coordinateY) {

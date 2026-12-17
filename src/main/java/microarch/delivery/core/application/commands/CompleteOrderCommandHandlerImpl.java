@@ -1,5 +1,7 @@
 package microarch.delivery.core.application.commands;
 
+import java.util.List;
+import libs.ddd.DomainEventPublisher;
 import libs.errs.Error;
 import libs.errs.GeneralErrors;
 import libs.errs.UnitResult;
@@ -13,11 +15,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class CompleteOrderCommandHandlerImpl implements CompleteOrderCommandHandler {
   private final CourierRepository courierRepository;
   private final OrderRepository orderRepository;
+  private final DomainEventPublisher domainEventPublisher;
 
   public CompleteOrderCommandHandlerImpl(CourierRepository courierRepository,
-      OrderRepository orderRepository) {
+      OrderRepository orderRepository, DomainEventPublisher domainEventPublisher) {
     this.courierRepository = courierRepository;
     this.orderRepository = orderRepository;
+    this.domainEventPublisher = domainEventPublisher;
   }
 
   @Override
@@ -47,6 +51,7 @@ public class CompleteOrderCommandHandlerImpl implements CompleteOrderCommandHand
     }
     courierRepository.save(courier);
     orderRepository.save(order);
+    domainEventPublisher.publish(List.of(order));
     return UnitResult.success();
   }
 }
