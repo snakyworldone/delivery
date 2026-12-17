@@ -6,10 +6,12 @@ import microarch.delivery.core.application.commands.CompleteOrderCommand;
 import microarch.delivery.core.application.commands.CompleteOrderCommandHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -43,10 +45,13 @@ class CompleteOrderControllerTest {
                 .thenReturn(UnitResult.failure(Error.of("order.conflict", "Не удалось завершить заказ")));
 
         // Act
-        var response = controller.completeOrder(courierId, orderId);
+        var exception = catchThrowableOfType(
+                () -> controller.completeOrder(courierId, orderId), ResponseStatusException.class);
 
         // Assert
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception).isNotNull();
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("Не удалось завершить заказ");
         verify(handler).handle(any(CompleteOrderCommand.class));
     }
 }

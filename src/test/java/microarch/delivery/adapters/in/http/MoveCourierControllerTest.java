@@ -7,10 +7,12 @@ import microarch.delivery.core.application.commands.MoveCourierCommand;
 import microarch.delivery.core.application.commands.MoveCourierCommandHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -44,10 +46,13 @@ class MoveCourierControllerTest {
                 .thenReturn(UnitResult.failure(Error.of("courier.too.far", "Слишком далеко")));
 
         // Act
-        var response = controller.moveCourier(courierId, location);
+        var exception = catchThrowableOfType(
+                () -> controller.moveCourier(courierId, location), ResponseStatusException.class);
 
         // Assert
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception).isNotNull();
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("Слишком далеко");
         verify(handler).handle(any(MoveCourierCommand.class));
     }
 }

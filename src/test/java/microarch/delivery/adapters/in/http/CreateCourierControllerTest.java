@@ -8,10 +8,12 @@ import microarch.delivery.core.application.commands.CreateCourierCommand;
 import microarch.delivery.core.application.commands.CreateCourierCommandHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -45,10 +47,12 @@ class CreateCourierControllerTest {
                 .thenReturn(Result.failure(Error.of("courier.conflict", "Не удалось создать курьера")));
 
         // Act
-        var response = controller.createCourier(request);
+        var exception = catchThrowableOfType(() -> controller.createCourier(request), ResponseStatusException.class);
 
         // Assert
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception).isNotNull();
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("Не удалось создать курьера");
         verify(handler).handle(any(CreateCourierCommand.class));
     }
 }

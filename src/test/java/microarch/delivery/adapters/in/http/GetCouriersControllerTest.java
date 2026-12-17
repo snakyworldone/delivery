@@ -10,11 +10,13 @@ import microarch.delivery.core.application.queries.GetAllCouriersResponse;
 import microarch.delivery.core.application.queries.dto.LocationDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -47,10 +49,11 @@ class GetCouriersControllerTest {
                 .thenReturn(Result.failure(Error.of("couriers.unavailable", "Не удалось получить курьеров")));
 
         // Act
-        var response = controller.getCouriers();
+        var exception = catchThrowableOfType(controller::getCouriers, ResponseStatusException.class);
 
         // Assert
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(exception).isNotNull();
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         verify(handler).handle(any(GetAllCouriersQuery.class));
     }
 }

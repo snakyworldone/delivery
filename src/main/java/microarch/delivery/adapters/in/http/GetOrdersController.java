@@ -8,6 +8,7 @@ import microarch.delivery.core.application.queries.GetNotCompletedOrdersQueryHan
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -23,7 +24,7 @@ public class GetOrdersController implements GetOrdersApi {
     public ResponseEntity<List<Order>> getOrders() {
         var result = getNotCompletedOrdersQueryHandler.handle(GetNotCompletedOrdersQuery.create().getValueOrThrow());
         if (result.isFailure()) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
 
         var response = result.getValue().stream()
