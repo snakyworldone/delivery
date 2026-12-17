@@ -22,6 +22,13 @@ public class OrderRepositoryImpl implements OrderRepository {
   }
 
   @Override
+  public void insertIfAbsent(Order order) {
+    var location = order.getLocation();
+    jpa.insertIfAbsent(order.getId(), location.getX(), location.getY(),
+        order.getVolume().getValue(), order.getStatus().name());
+  }
+
+  @Override
   public Optional<Order> findById(UUID orderId) {
     return jpa.findById(orderId);
   }
