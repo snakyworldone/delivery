@@ -17,8 +17,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import microarch.delivery.core.domain.model.kernel.Location;
 import microarch.delivery.core.domain.model.kernel.Volume;
-import microarch.delivery.core.domain.model.order.events.OrderAssignedDomainEvent;
-import microarch.delivery.core.domain.model.order.events.OrderCompletedDomainEvent;
 
 
 @Getter
@@ -54,6 +52,16 @@ public class Order extends Aggregate<UUID> {
   }
 
   public UnitResult<Error> changeStatus(OrderStatus status) {
+    var transition = validateStatusTransition(status);
+    if (transition.isFailure()) {
+      return transition;
+    }
+
+    this.status = status;
+    return transition;
+  }
+
+  public UnitResult<Error> validateStatusTransition(OrderStatus status) {
     var err = Guard.againstNullOrEmpty(status, "status");
     if (err != null) {
       return UnitResult.failure(err);
@@ -64,11 +72,6 @@ public class Order extends Aggregate<UUID> {
       return UnitResult.failure(Error.of("order.status.invalid.transition",
           "Cannot change order status from " + this.status + " to " + status + "."));
     }
-
-    this.status = status;
-    raiseDomainEvent(status == OrderStatus.ASSIGNED
-        ? new OrderAssignedDomainEvent(getId())
-        : new OrderCompletedDomainEvent(getId()));
     return UnitResult.success();
   }
 }
