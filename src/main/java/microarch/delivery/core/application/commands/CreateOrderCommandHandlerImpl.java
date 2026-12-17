@@ -21,14 +21,18 @@ public class CreateOrderCommandHandlerImpl implements CreateOrderCommandHandler 
   @Override
   @Transactional
   public Result<UUID, Error> handle(CreateOrderCommand command) {
+    var orderId = command.getOrderId();
+    if (orderRepository.findById(orderId).isPresent()) {
+      return Result.success(orderId);
+    }
+
     var random = ThreadLocalRandom.current();
     var location = Location.create(random.nextInt(1, 11), random.nextInt(1, 11)).getValue();
-    var orderResult = Order.create(command.getOrderId(), location, command.getVolume());
+    var orderResult = Order.create(orderId, location, command.getVolume());
     if (orderResult.isFailure()) {
       return Result.failure(orderResult.getError());
     }
-    var order = orderResult.getValue();
-    orderRepository.save(order);
-    return Result.success(order.getId());
+    orderRepository.insertIfAbsent(orderResult.getValue());
+    return Result.success(orderId);
   }
 }
