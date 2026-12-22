@@ -5,12 +5,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import microarch.delivery.adapters.out.postgres.outbox.OutboxJob;
+import microarch.delivery.adapters.out.postgres.outbox.OutboxJpaRepository;
 import microarch.delivery.core.application.commands.AssignOrderCommand;
 import microarch.delivery.core.application.commands.AssignOrderCommandHandler;
 import microarch.delivery.core.application.commands.CompleteOrderCommand;
@@ -31,19 +37,31 @@ import microarch.delivery.core.domain.model.kernel.Location;
 import microarch.delivery.core.domain.model.kernel.Volume;
 import microarch.delivery.core.domain.model.order.Order;
 import microarch.delivery.core.domain.model.order.OrderStatus;
+import microarch.delivery.core.domain.model.order.events.OrderAssignedDomainEvent;
+import microarch.delivery.core.domain.model.order.events.OrderCompletedDomainEvent;
 import microarch.delivery.core.ports.CourierRepository;
 import microarch.delivery.core.ports.OrderRepository;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.http.MediaType;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import queues.order.events.OrderEventsProto.OrderAssignedIntegrationEvent;
+import queues.order.events.OrderEventsProto.OrderCompletedIntegrationEvent;
 
-@SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=create-drop")
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=create-drop",
+    "app.kafka.order-events-topic=test.order.events"})
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
@@ -65,6 +83,14 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   private GetNotCompletedOrdersQueryHandler getNotCompletedOrdersHandler;
   @Autowired
   private CourierRepository courierRepository;
+  @Autowired
+  private TransactionTemplate transactionTemplate;
+  @Autowired
+  private OutboxJpaRepository outboxRepository;
+  @Autowired
+  private OutboxJob outboxJob;
+  @MockitoBean
+  private KafkaTemplate<String, byte[]> kafkaTemplate;
   @MockitoSpyBean
   private OrderRepository orderRepository;
 
@@ -161,6 +187,94 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
   }
 
   @Test
+  void shouldRetryOutboxDeliveryInOrderAfterKafkaFailure() throws Exception {
+    var order = createOrder(1, 1);
+    orderRepository.save(order);
+    var courier = createCourier();
+    courierRepository.save(courier);
+    assignOrderHandler.handle(AssignOrderCommand.create().getValue()).getOrElseThrow();
+    completeOrderHandler.handle(CompleteOrderCommand.create(courier.getId(), order.getId()).getValue())
+        .getOrElseThrow();
+
+    verify(kafkaTemplate, never()).send(ArgumentMatchers.<ProducerRecord<String, byte[]>>any());
+    var pending = outboxRepository.findAll();
+    assertThat(pending).extracting(message -> message.getEventType()).containsExactlyInAnyOrder(
+        OrderAssignedDomainEvent.class.getName(), OrderCompletedDomainEvent.class.getName());
+    assertThat(pending).allSatisfy(message -> {
+      assertThat(message.getAggregateId()).isEqualTo(order.getId().toString());
+      assertThat(message.getProcessedOnUtc()).isNull();
+    });
+    when(kafkaTemplate.send(ArgumentMatchers.<ProducerRecord<String, byte[]>>any()))
+        .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("Kafka unavailable")))
+        .thenReturn(CompletableFuture.completedFuture(null));
+
+    outboxJob.run();
+
+    assertThat(outboxRepository.findAll()).allSatisfy(message ->
+        assertThat(message.getProcessedOnUtc()).isNull());
+
+    outboxJob.run();
+
+    assertThat(outboxRepository.findAll()).filteredOn(message -> message.getProcessedOnUtc() != null)
+        .extracting(message -> message.getEventType()).containsExactly(OrderAssignedDomainEvent.class.getName());
+
+    outboxJob.run();
+    outboxJob.run();
+
+    assertThat(outboxRepository.findAll()).allSatisfy(message ->
+        assertThat(message.getProcessedOnUtc()).isNotNull());
+    ArgumentCaptor<ProducerRecord<String, byte[]>> records = ArgumentCaptor.captor();
+    verify(kafkaTemplate, times(3)).send(records.capture());
+    var failedAttempt = records.getAllValues().getFirst();
+    var assigned = records.getAllValues().get(1);
+    var completed = records.getAllValues().getLast();
+    assertThat(failedAttempt.value()).isEqualTo(assigned.value());
+    assertOrderEvent(assigned, order.getId(), "order.events.OrderAssignedIntegrationEvent");
+    assertOrderEvent(completed, order.getId(), "order.events.OrderCompletedIntegrationEvent");
+    assertThat(OrderAssignedIntegrationEvent.parseFrom(assigned.value()).getOrderId())
+        .isEqualTo(order.getId().toString());
+    assertThat(OrderCompletedIntegrationEvent.parseFrom(completed.value()).getOrderId())
+        .isEqualTo(order.getId().toString());
+  }
+
+  @Test
+  void shouldRollBackOutboxMessageWithOrderAssignment() {
+    var order = createOrder(1, 1);
+    orderRepository.save(order);
+    courierRepository.save(createCourier());
+
+    transactionTemplate.executeWithoutResult(status -> {
+      var result = assignOrderHandler.handle(AssignOrderCommand.create().getValue());
+      assertThat(result.isSuccess()).isTrue();
+      assertThat(outboxRepository.findAll()).singleElement().satisfies(message ->
+          assertThat(message.getEventType()).isEqualTo(OrderAssignedDomainEvent.class.getName()));
+      status.setRollbackOnly();
+    });
+
+    assertThat(outboxRepository.findAll()).isEmpty();
+    assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
+        .isEqualTo(OrderStatus.CREATED);
+  }
+
+  @Test
+  void shouldSkipOutboxMessageLockedByAnotherWorker() {
+    orderRepository.save(createOrder(1, 1));
+    courierRepository.save(createCourier());
+    assignOrderHandler.handle(AssignOrderCommand.create().getValue()).getOrElseThrow();
+    var competingTransaction = new TransactionTemplate(transactionTemplate.getTransactionManager());
+    competingTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+    transactionTemplate.executeWithoutResult(status -> {
+      assertThat(outboxRepository.lockPendingBatch()).hasSize(1);
+      competingTransaction.executeWithoutResult(competingStatus -> outboxJob.run());
+    });
+
+    verify(kafkaTemplate, never()).send(ArgumentMatchers.<ProducerRecord<String, byte[]>>any());
+    assertThat(outboxRepository.findAll()).singleElement().satisfies(message ->
+        assertThat(message.getProcessedOnUtc()).isNull());
+  }
+
+  @Test
   void shouldNotPersistAnyChangesWhenCourierCannotCompleteOrder() {
     var order = createOrder(5, 5);
     var courier = createCourier();
@@ -217,6 +331,14 @@ class OrderUseCasesIntegrationTest extends PostgresIntegrationTestBase {
         .isEqualTo(OrderStatus.ASSIGNED);
     assertThat(courierRepository.findById(courier.getId()).orElseThrow()
         .canTakeOrder(createOrder(1, 1))).isFalse();
+  }
+
+  private static void assertOrderEvent(ProducerRecord<String, byte[]> record, UUID orderId,
+      String eventType) {
+    assertThat(record.topic()).isEqualTo("test.order.events");
+    assertThat(record.key()).isEqualTo(orderId.toString());
+    assertThat(record.headers().lastHeader("eventType").value())
+        .isEqualTo(eventType.getBytes(StandardCharsets.UTF_8));
   }
 
   private static Courier createCourier() {

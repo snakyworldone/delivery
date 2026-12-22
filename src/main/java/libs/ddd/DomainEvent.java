@@ -7,6 +7,15 @@ import java.util.UUID;
 
 @Getter
 public abstract class DomainEvent {
-    private final UUID eventId = UUID.randomUUID();
-    private final Instant occurredOnUtc = Instant.now();
+    private final UUID eventId;
+    private final Instant occurredOnUtc;
+
+    protected DomainEvent() {
+        this(UUID.randomUUID(), Instant.now());
+    }
+
+    protected DomainEvent(UUID eventId, Instant occurredOnUtc) {
+        this.eventId = eventId;
+        this.occurredOnUtc = occurredOnUtc;
+    }
 }
